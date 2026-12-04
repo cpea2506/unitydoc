@@ -1,0 +1,66 @@
+name: Pages
+
+# Builds the site from Unity's offline documentation and deploys it to GitHub Pages on every push to main and on demand.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: vars.UNITY_DOCS_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # rust-docs provides rustdoc's frontend (CSS, fonts, main.js) that the site reuses.
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rust-docs
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Restore the offline documentation
+        id: docs-cache
+        uses: actions/cache@v4
+        with:
+          path: unity-docs
+          key: unity-docs-${{ vars.UNITY_DOCS_URL }}
+
+      - name: Download the offline documentation
+        if: steps.docs-cache.outputs.cache-hit != 'true'
+        run: |
+          curl --fail --location --silent --show-error "$UNITY_DOCS_URL" --output docs.zip
+          unzip -q docs.zip -d unity-docs
+        env:
+          UNITY_DOCS_URL: ${{ vars.UNITY_DOCS_URL }}
+
+      - name: Build the site
+        run: |
+          script_reference=$(find unity-docs -type d -name ScriptReference -path '*Documentation/en*' | head -n 1)
+          test -n "$script_reference" || { echo 'ScriptReference not found in the downloaded zip' >&2; exit 1; }
+          UNITYDOC_ROOT="$(dirname "$script_reference")" UNITYDOC_OUT=site cargo run --release
+
+      - run: touch site/.nojekyll
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - id: deployment
+        uses: actions/deploy-pages@v4
