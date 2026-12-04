@@ -1,7 +1,7 @@
 /* unitydoc additions on top of rustdoc's stylesheet. Colors come only from rustdoc's
    theme variables, so every page follows the theme chosen in Settings. */
 
-/* Search results (rustdoc's own search UI; unitydoc-search.js fills the results). */
+/* Search results (rustdoc's own search UI; the browser code in web/ fills the results). */
 .search-results .typename {
   opacity: 0.75;
   font-size: 0.85em;

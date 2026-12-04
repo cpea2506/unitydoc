@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 impl Site<'_> {
     /// `search.index/root.js`: rustdoc's `main.js` defines `window.rr_` and loads this file
-    /// when search starts; it hands the index to `static/unitydoc-search.js`.
+    /// when search starts; the search in `web/` reads it from `window.searchIndex`.
     /// Format: `{ns:[…], t:[[kind, nsIndex, name, url, description]],
     /// m:[[kind, typeIndex, name, anchor, description]]}`.
     pub(super) fn search_index(&self) -> String {
@@ -50,7 +50,7 @@ impl Site<'_> {
     }
 
     /// `unitydoc-items.js` of a namespace: its types by kind, `[name, file]`, for the sidebar
-    /// of its type pages (see `static/unitydoc.js`).
+    /// of its type pages (see `web/src/page.rs`).
     pub(super) fn namespace_items(&self, namespace: &NamespaceEntry) -> String {
         let mut kinds = Vec::new();
 

@@ -15,6 +15,7 @@ mod source;
 mod toc;
 mod unity_html;
 mod views;
+mod web_assets;
 
 use anyhow::{Context, Result, bail};
 use std::path::{Path, PathBuf};

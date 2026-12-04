@@ -73,6 +73,8 @@ pub struct Shell<'a> {
     pub site_title: &'a str,
     pub version: &'a str,
     pub assets: &'a Assets,
+    /// File name (in `static.files/`) of the browser code.
+    pub web_script: &'a str,
     /// Attribution markup shown at the bottom of every page.
     pub footer_html: &'a str,
     pub module_nav: Option<ModuleNav>,
@@ -125,13 +127,13 @@ pub fn document(shell: &Shell, sidebar: AnyView, main: AnyView) -> String {
                     data-resource-suffix=""
                     data-rustdoc-version="unitydoc"
                     data-channel="stable"
-                    data-search-js="unitydoc-search.js"
-                    data-stringdex-js="unitydoc-stringdex.js"
+                    data-search-js="unitydoc-placeholder.js"
+                    data-stringdex-js="unitydoc-placeholder.js"
                     data-settings-js=assets.settings_js.clone()
                 />
                 <script src=static_file(&assets.storage_js)></script>
                 <script defer src=static_file(&assets.main_js)></script>
-                <script defer src=static_file("unitydoc.js")></script>
+                <script defer src=static_file(shell.web_script)></script>
                 <noscript>
                     <link rel="stylesheet" href=static_file(&assets.noscript_css) />
                 </noscript>

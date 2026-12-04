@@ -19,7 +19,7 @@ jobs:
   deploy:
     if: vars.UNITY_DOCS_URL != ''
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -30,6 +30,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rust-docs
+          targets: wasm32-unknown-unknown
 
       - uses: Swatinem/rust-cache@v2
 
@@ -47,6 +48,10 @@ jobs:
           unzip -q docs.zip -d unity-docs
         env:
           UNITY_DOCS_URL: ${{ vars.UNITY_DOCS_URL }}
+
+      # The site generator embeds the browser code, so it is built first.
+      - name: Build the browser code
+        run: cargo xtask web
 
       - name: Build the site
         run: |

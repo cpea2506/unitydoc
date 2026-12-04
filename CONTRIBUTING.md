@@ -3,12 +3,15 @@
 Thanks for helping. Before opening a pull request, run:
 
 ```sh
-cargo test
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
+rustup target add wasm32-unknown-unknown
+cargo xtask web
+cargo test --workspace
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --package unitydoc-web --target wasm32-unknown-unknown -- -D warnings
 ```
 
-The Checks workflow runs the same three commands on Linux and Windows. `cargo test` includes an end-to-end test (`tests/smoke.rs`) that builds the small fixture in `tests/fixtures/docs` in strict mode, so it needs the `rust-docs` component (`rustup component add rust-docs`).
+`cargo xtask web` compiles the browser code in `web/` to WebAssembly into `web/dist/`; the generator embeds it, so run it first and again after changing `web/`. The Checks workflow runs the same commands on Linux and Windows. `cargo test` includes an end-to-end test (`tests/smoke.rs`) that builds the small fixture in `tests/fixtures/docs` in strict mode, so it needs the `rust-docs` component (`rustup component add rust-docs`).
 
 ## Note: content comes from Unity
 
@@ -39,7 +42,10 @@ Each is labeled on the page. All of this lives in `src/examples/` and never runs
 | `src/views.rs`                        | page markup as Leptos views rendered to static HTML, in rustdoc's DOM      |
 | `src/examples/`                       | declarations, literals, generation, adaptation and reuse of examples        |
 | `src/linkcheck.rs`                    | local link checker (report only; an error in strict mode)                   |
-| `static/`                             | unitydoc's small additions: search backend, namespace sidebar, CSS         |
+| `src/web_assets.rs`                   | embeds the built browser code and publishes it under hashed file names      |
+| `web/`                                | browser code in Leptos, compiled to WebAssembly: search, namespace sidebar, copy path |
+| `xtask/`                              | `cargo xtask web`: builds, optimizes and validates the WebAssembly          |
+| `static/`                             | stylesheet and the empty loader files rustdoc's `main.js` expects          |
 | `tests/`                              | `smoke.rs` end-to-end test and the self-authored fixture docs               |
 | `LICENSE`, `THIRD-PARTY-NOTICES.md`, `UNITY-COMPANION-LICENSE.txt` | licenses that travel with every generated site |
 | `.github/workflows/checks.yml`        | format, lint, test                                                          |

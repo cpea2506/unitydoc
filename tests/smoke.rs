@@ -60,10 +60,15 @@ fn builds_the_fixture_site_in_strict_mode() {
     let index = read(&out.join("search.index/root.js"));
     assert!(index.starts_with("(window.rr_ ||"));
     assert!(index.contains("\"Widget\"") && index.contains("\"Spin\""));
-    assert!(out.join("static.files/unitydoc-search.js").is_file());
+    assert!(out.join("static.files/unitydoc-placeholder.js").is_file());
 
     // The namespace list in the sidebar of type pages is one shared file per namespace.
-    assert!(out.join("static.files/unitydoc.js").is_file());
+    let web_script = widget
+        .split("static.files/unitydoc-web-")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("pages load the browser code");
+    assert!(out.join(format!("static.files/unitydoc-web-{web_script}")).is_file());
     assert!(
         read(&out.join("UnityEngine/unitydoc-items.js"))
             .contains("[\"Widget\",\"class.Widget.html\"]")

@@ -1,3 +1,7 @@
+[workspace]
+members = [".", "web", "xtask"]
+resolver = "3"
+
 [package]
 name = "unitydoc"
 version = "0.1.0"
@@ -13,3 +17,16 @@ serde_json = "1"
 scraper = "0.29"
 rayon = "1"
 leptos = { version = "0.8", features = ["ssr"] }
+
+[profile.release]
+debug = false
+
+# Size-first profile for the browser code in `web/`. It is separate from `release`, which
+# stays tuned for generating the site quickly.
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"

@@ -74,7 +74,7 @@ impl TypeKind {
         }
     }
 
-    /// Search kind code. Keep in sync with `KINDS` in `static/unitydoc-search.js`.
+    /// Search kind code. Keep in sync with `KINDS` in `web/src/search.rs`.
     pub fn search_code(self) -> u8 {
         match self {
             TypeKind::Class => 1,
@@ -192,7 +192,7 @@ impl Section {
         }
     }
 
-    /// Search kind code. Keep in sync with `KINDS` in `static/unitydoc-search.js`.
+    /// Search kind code. Keep in sync with `KINDS` in `web/src/search.rs`.
     pub fn search_code(self) -> u8 {
         match self {
             Section::Constructors => 5,

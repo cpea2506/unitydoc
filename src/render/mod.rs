@@ -4,7 +4,7 @@
 //! Pages: landing, namespace pages, type pages (members inline, each overload its own
 //! entry), `all.html`, plus the search index. This module prepares the data; the markup
 //! itself is Leptos views in `views`. Rustdoc's own search UI is kept; only its backend is
-//! replaced by a small script (`static/unitydoc-search.js`).
+//! replaced by the WebAssembly in `web/` (see `web_assets`).
 
 mod members;
 mod search;
@@ -23,6 +23,7 @@ use crate::views::{
     self, Crumb, ItemRow, ListLink, ModuleNav, Shell, SidebarList, breadcrumbs, description_toggle,
     item_table, link_list, main_heading, section_header,
 };
+use crate::web_assets::WebAssets;
 use leptos::prelude::*;
 use members::ExampleCounts;
 use rayon::prelude::*;
@@ -34,9 +35,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex};
 
 const STYLESHEET: &str = include_str!("../../static/unitydoc.css");
-const SEARCH_SCRIPT: &str = include_str!("../../static/unitydoc-search.js");
-const PAGE_SCRIPT: &str = include_str!("../../static/unitydoc.js");
-const STRINGDEX_SCRIPT: &str = include_str!("../../static/unitydoc-stringdex.js");
+/// Where rustdoc's `main.js` looks for the search and index loaders. Both are empty: the search
+/// is part of the WebAssembly that every page loads.
+const PLACEHOLDER_SCRIPT: &str = include_str!("../../static/unitydoc-placeholder.js");
+const PLACEHOLDER_NAME: &str = "unitydoc-placeholder.js";
 
 pub const SITE_TITLE: &str = "Unity Scripting API";
 
@@ -55,6 +57,8 @@ pub struct Site<'a> {
     pub output_dir: PathBuf,
     pub assets: &'a Assets,
     pub images: &'a Images,
+    /// The browser code (search, sidebar, copy path) with its hashed file names.
+    pub web: WebAssets,
     /// Internal link targets that could not be resolved, with how often they appeared.
     pub unresolved_links: Mutex<HashMap<String, usize>>,
     pub pages_written: AtomicUsize,
@@ -142,6 +146,7 @@ impl<'a> Site<'a> {
             output_dir: output_dir.to_path_buf(),
             assets,
             images,
+            web: WebAssets::new(),
             unresolved_links: Mutex::new(HashMap::new()),
             pages_written: AtomicUsize::new(0),
             bytes_written: AtomicUsize::new(0),
@@ -161,16 +166,17 @@ impl<'a> Site<'a> {
         }
     }
 
-    fn write(&self, url: &str, html: &str) {
+    fn write(&self, url: &str, content: impl AsRef<[u8]>) {
+        let content = content.as_ref();
         let path = self.output_dir.join(url);
 
         if let Some(directory) = path.parent() {
             let _ = std::fs::create_dir_all(directory);
         }
 
-        if std::fs::write(&path, html).is_ok() {
+        if std::fs::write(&path, content).is_ok() {
             self.pages_written.fetch_add(1, Ordering::Relaxed);
-            self.bytes_written.fetch_add(html.len(), Ordering::Relaxed);
+            self.bytes_written.fetch_add(content.len(), Ordering::Relaxed);
         } else {
             self.failed_pages.fetch_add(1, Ordering::Relaxed);
         }
@@ -180,30 +186,31 @@ impl<'a> Site<'a> {
     pub fn render_all(&self) {
         std::fs::create_dir_all(&self.output_dir).ok();
 
-        // rustdoc loads these three through its own search loader; see the meta tags
-        // `data-search-js` and `data-stringdex-js` in `views::document`, and
-        // static/unitydoc-search.js.
-        self.write("static.files/unitydoc-search.js", SEARCH_SCRIPT);
-        self.write("static.files/unitydoc-stringdex.js", STRINGDEX_SCRIPT);
-        self.write("search.index/root.js", &self.search_index());
-        self.write("static.files/unitydoc.js", PAGE_SCRIPT);
+        // rustdoc's own loaders (see the meta tags `data-search-js` and `data-stringdex-js` in
+        // `views::document`) get an empty file; the WebAssembly does the work.
+        self.write(&format!("static.files/{PLACEHOLDER_NAME}"), PLACEHOLDER_SCRIPT);
+        self.write("search.index/root.js", self.search_index());
+
+        for (name, content) in self.web.files() {
+            self.write(&format!("static.files/{name}"), content);
+        }
 
         self.write("unitydoc.css", STYLESHEET);
-        self.write("index.html", &self.landing_page());
-        self.write("all.html", &self.all_items_page());
+        self.write("index.html", self.landing_page());
+        self.write("all.html", self.all_items_page());
 
         for namespace in self.model.namespaces.values() {
-            self.write(&namespace.url, &self.namespace_page(namespace));
+            self.write(&namespace.url, self.namespace_page(namespace));
             if !namespace.types.is_empty() {
                 self.write(
                     &format!("{}/unitydoc-items.js", namespace_folder(&namespace.name)),
-                    &self.namespace_items(namespace),
+                    self.namespace_items(namespace),
                 );
             }
         }
 
         self.model.types.par_iter().for_each(|type_entry| match self.type_page(type_entry) {
-            Some(html) => self.write(&type_entry.url, &html),
+            Some(html) => self.write(&type_entry.url, html),
             None => {
                 self.failed_pages.fetch_add(1, Ordering::Relaxed);
             }
@@ -220,6 +227,7 @@ impl<'a> Site<'a> {
                 site_title: SITE_TITLE,
                 version: &self.model.version,
                 assets: self.assets,
+                web_script: &self.web.script_name,
                 footer_html: &FOOTER_HTML.replace("{root}", parts.root),
                 module_nav: parts.module_nav,
             },

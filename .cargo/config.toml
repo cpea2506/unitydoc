@@ -1,0 +1,3 @@
+[alias]
+# `cargo xtask web` builds the browser code (see xtask/src/main.rs).
+xtask = "run --quiet --package xtask --"

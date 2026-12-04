@@ -21,7 +21,7 @@ jobs:
   check:
     name: Check (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -34,15 +34,25 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy, rust-docs
+          targets: wasm32-unknown-unknown
 
       - uses: Swatinem/rust-cache@v2
 
+      # The site generator embeds the browser code, so every cargo command below needs it built
+      # first. This also checks that the WebAssembly is valid (see check_loadable in xtask).
+      - name: Build the browser code
+        run: cargo xtask web
+
       - name: Format
-        run: cargo fmt --check
+        run: cargo fmt --all --check
 
       - name: Lints
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      # The browser code only makes sense for WebAssembly, so it is linted for that target too.
+      - name: Lints for the browser code
+        run: cargo clippy --package unitydoc-web --target wasm32-unknown-unknown -- -D warnings
 
       # Unit tests plus tests/smoke.rs, which builds tests/fixtures/docs in strict mode.
       - name: Tests
-        run: cargo test
+        run: cargo test --workspace
