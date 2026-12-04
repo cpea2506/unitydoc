@@ -41,6 +41,12 @@ pub fn extract_example_codes(html: &str) -> Vec<String> {
     codes
 }
 
+/// An official example to adapt: the signature of the overload it calls, and its code.
+pub struct Donor {
+    pub signature: String,
+    pub codes: Vec<String>,
+}
+
 /// An official example found elsewhere in the same type, with the page it came from.
 pub struct PoolEntry {
     pub code: String,
@@ -125,7 +131,7 @@ pub fn context_donors(
     target_signature: &str,
     type_entry: &TypeEntry,
     pool: &[PoolEntry],
-) -> Vec<(String, Vec<String>)> {
+) -> Vec<Donor> {
     let Some(target) = parse_declaration(target_signature) else {
         return Vec::new();
     };
@@ -160,7 +166,10 @@ pub fn context_donors(
             chosen = Some(fits[0]);
         }
         if let (true, Some(index)) = (consistent, chosen) {
-            donors.push((siblings[index].0.clone(), vec![code.clone()]));
+            donors.push(Donor {
+                signature: siblings[index].0.clone(),
+                codes: vec![code.clone()],
+            });
         }
     }
     donors

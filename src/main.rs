@@ -93,6 +93,64 @@ fn report_unresolved_links(site: &render::Site) {
     }
 }
 
+/// Print the model's size and the output paths that would collide on case-insensitive disks.
+fn report_model(model: &model::Model, started: Instant) {
+    let member_count: usize = model.types.iter().map(|type_entry| type_entry.members.len()).sum();
+
+    println!(
+        "pass 1: version {}, {} namespaces, {} types, {member_count} members, {} links, {} missing files, {:.2}s",
+        model.version,
+        model.namespaces.len(),
+        model.types.len(),
+        model.links.len(),
+        model.missing_files,
+        started.elapsed().as_secs_f32()
+    );
+    if !model.case_collisions.is_empty() {
+        println!(
+            "warning: {} case-only output collisions, e.g. {}",
+            model.case_collisions.len(),
+            model.case_collisions[0]
+        );
+    }
+}
+
+/// Print what the page and image passes wrote and what failed.
+fn report_site(site: &render::Site, images: &images::Images, started: Instant) {
+    println!(
+        "pass 2: {} pages, {:.1} MB, {} failed pages, {} members without a page, {:.2}s",
+        site.pages_written.load(Ordering::Relaxed),
+        megabytes(site.bytes_written.load(Ordering::Relaxed)),
+        site.failed_pages.load(Ordering::Relaxed),
+        site.failed_members.load(Ordering::Relaxed),
+        started.elapsed().as_secs_f32()
+    );
+    println!(
+        "images: {} copied, {} deduped, {} missing, {:.1} MB",
+        images.copied.load(Ordering::Relaxed),
+        images.deduped.load(Ordering::Relaxed),
+        images.missing_count(),
+        megabytes(images.bytes.load(Ordering::Relaxed))
+    );
+    for missing in images.missing().iter().take(REPORT_LIMIT) {
+        println!("  missing image: {missing}");
+    }
+}
+
+/// Print the link check result.
+fn report_link_check(report: &linkcheck::Report, started: Instant) {
+    println!(
+        "linkcheck: {} files, {} local links, {} broken, {:.2}s",
+        report.files,
+        report.links,
+        report.broken.len(),
+        started.elapsed().as_secs_f32()
+    );
+    for broken in report.broken.iter().take(REPORT_LIMIT) {
+        println!("  broken: {broken}");
+    }
+}
+
 fn main() -> Result<()> {
     let root = env_setting("UNITYDOC_ROOT")
         .context("set UNITYDOC_ROOT to the unzipped Unity Documentation folder")?;
@@ -112,23 +170,7 @@ fn main() -> Result<()> {
     let version = detect_version(&source, &table_of_contents);
     let pass_one_started = Instant::now();
     let model = model::Model::build(&table_of_contents, &source.script_reference, &version);
-    let member_count: usize = model.types.iter().map(|type_entry| type_entry.members.len()).sum();
-    println!(
-        "pass 1: version {}, {} namespaces, {} types, {member_count} members, {} links, {} missing files, {:.2}s",
-        model.version,
-        model.namespaces.len(),
-        model.types.len(),
-        model.links.len(),
-        model.missing_files,
-        pass_one_started.elapsed().as_secs_f32()
-    );
-    if !model.case_collisions.is_empty() {
-        println!(
-            "warning: {} case-only output collisions, e.g. {}",
-            model.case_collisions.len(),
-            model.case_collisions[0]
-        );
-    }
+    report_model(&model, pass_one_started);
 
     let assets = assets::Assets::load()?;
     std::fs::create_dir_all(&output_dir)?;
@@ -143,45 +185,18 @@ fn main() -> Result<()> {
     let images = images::Images::new(&source.script_reference, &output_dir);
     let site = render::Site::new(&model, &source, &output_dir, &assets, &images);
     site.render_all();
-
-    let failed_pages = site.failed_pages.load(Ordering::Relaxed);
-    let failed_members = site.failed_members.load(Ordering::Relaxed);
-    println!(
-        "pass 2: {} pages, {:.1} MB, {failed_pages} failed pages, {failed_members} members without a page, {:.2}s",
-        site.pages_written.load(Ordering::Relaxed),
-        megabytes(site.bytes_written.load(Ordering::Relaxed)),
-        pass_two_started.elapsed().as_secs_f32()
-    );
-    println!(
-        "images: {} copied, {} deduped, {} missing, {:.1} MB",
-        images.copied.load(Ordering::Relaxed),
-        images.deduped.load(Ordering::Relaxed),
-        images.missing_count(),
-        megabytes(images.bytes.load(Ordering::Relaxed))
-    );
-    for missing in images.missing().iter().take(REPORT_LIMIT) {
-        println!("  missing image: {missing}");
-    }
+    report_site(&site, &images, pass_two_started);
     report_examples(&site);
     report_unresolved_links(&site);
 
     let link_check_started = Instant::now();
     let report = linkcheck::check(&output_dir);
-    println!(
-        "linkcheck: {} files, {} local links, {} broken, {:.2}s",
-        report.files,
-        report.links,
-        report.broken.len(),
-        link_check_started.elapsed().as_secs_f32()
-    );
-    for broken in report.broken.iter().take(REPORT_LIMIT) {
-        println!("  broken: {broken}");
-    }
+    report_link_check(&report, link_check_started);
 
     // Strict mode (for tests): any soft failure becomes an error.
     if env_setting("UNITYDOC_STRICT").is_some() {
-        let problems = failed_pages
-            + failed_members
+        let problems = site.failed_pages.load(Ordering::Relaxed)
+            + site.failed_members.load(Ordering::Relaxed)
             + model.missing_files
             + images.missing_count()
             + report.broken.len();

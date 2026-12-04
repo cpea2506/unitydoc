@@ -35,7 +35,7 @@ Each is labeled on the page. All of this lives in `src/examples/` and never runs
 | `src/docs.rs`                         | page HTML → sanitized HTML, C# highlighting, declaration layout             |
 | `src/images.rs`                       | find, hash, copy and rewrite images                                         |
 | `src/assets.rs`                       | copies rustdoc's `static.files` from the toolchain                          |
-| `src/render.rs`                       | pass 2: prepares every page, overload entries, search index                 |
+| `src/render/`                         | pass 2: pages (`mod.rs`), overload entries and examples (`members.rs`), search index (`search.rs`) |
 | `src/views.rs`                        | page markup as Leptos views rendered to static HTML, in rustdoc's DOM      |
 | `src/examples/`                       | declarations, literals, generation, adaptation and reuse of examples        |
 | `src/linkcheck.rs`                    | local link checker (report only; an error in strict mode)                   |

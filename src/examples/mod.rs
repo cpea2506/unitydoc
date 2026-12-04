@@ -15,7 +15,7 @@ mod pool;
 
 pub use adapt::adapt_example;
 pub use generate::member_example;
-pub use pool::{PoolEntry, context_donors, exact_example, extract_example_codes};
+pub use pool::{Donor, PoolEntry, context_donors, exact_example, extract_example_codes};
 
 #[cfg(test)]
 mod tests {
@@ -189,10 +189,10 @@ mod tests {
     fn adapts_a_sibling_example_keeping_shared_arguments() {
         let model = sample_model();
         let transform = &model.types[model.by_stem["Transform"]];
-        let donor = (
-            "public void Translate(Vector3 translation);".to_string(),
-            vec!["using UnityEngine;\npublic class A : MonoBehaviour\n{\n    void Update()\n    {\n        // move\n        transform.Translate(Vector3.up * Time.deltaTime);\n    }\n}\n".to_string()],
-        );
+        let donor = Donor {
+            signature: "public void Translate(Vector3 translation);".to_string(),
+            codes: vec!["using UnityEngine;\npublic class A : MonoBehaviour\n{\n    void Update()\n    {\n        // move\n        transform.Translate(Vector3.up * Time.deltaTime);\n    }\n}\n".to_string()],
+        };
         let code = adapt_example(
             &model,
             transform,
@@ -218,10 +218,10 @@ mod tests {
     fn adapt_skips_when_it_would_need_new_fields_or_changes_nothing() {
         let model = sample_model();
         let transform = &model.types[model.by_stem["Transform"]];
-        let donor = (
-            "public void Move(Vector3 vector3);".to_string(),
-            vec!["transform.Move(Vector3.up);".to_string()],
-        );
+        let donor = Donor {
+            signature: "public void Move(Vector3 vector3);".to_string(),
+            codes: vec!["transform.Move(Vector3.up);".to_string()],
+        };
         // Mesh needs a field, so no adaptation.
         assert!(
             adapt_example(
