@@ -1,0 +1,3 @@
+# Keep every text file LF in the repo and in checkouts, whatever core.autocrlf says.
+* text=auto eol=lf
+*.png binary
