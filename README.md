@@ -2,6 +2,8 @@
 
 Unity Scripting API documentation in the style of the Rust standard library.
 
+<img width="2559" height="1295" alt="image" src="https://github.com/user-attachments/assets/783031dc-9a5e-40b9-83c5-9db92a3e5088" />
+
 unitydoc reads Unity's offline documentation (the `ScriptReference` folder of the download) and generates a static site that looks and works like [doc.rust-lang.org/std](https://doc.rust-lang.org/std/index.html).
 
 ## Features
