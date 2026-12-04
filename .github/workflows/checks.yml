@@ -27,7 +27,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # rust-docs provides rustdoc's frontend (CSS, fonts, main.js) that the site reuses;
       # the end-to-end test needs it.
