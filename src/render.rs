@@ -2,8 +2,9 @@
 //! themes, settings, sidebar and collapsing for free.
 //!
 //! Pages: landing, namespace pages, type pages (members inline, each overload its own
-//! entry), `all.html`, plus the search index. Rustdoc's own search UI is kept; only its
-//! backend is replaced by a small script (`static/unitydoc-search.js`).
+//! entry), `all.html`, plus the search index. This module prepares the data; the markup
+//! itself is Leptos views in `views`. Rustdoc's own search UI is kept; only its backend is
+//! replaced by a small script (`static/unitydoc-search.js`).
 
 use crate::assets::Assets;
 use crate::docs::{
@@ -13,11 +14,14 @@ use crate::docs::{
 use crate::examples;
 use crate::images::Images;
 use crate::kind::{Section, TypeKind};
-use crate::model::{
-    MemberEntry, Model, NamespaceEntry, TypeEntry, namespace_url, parent_namespace,
-};
+use crate::model::{MemberEntry, Model, NamespaceEntry, TypeEntry, parent_namespace};
 use crate::source::Source;
 use crate::unity_html::{self, children_named, has_class, text_of};
+use crate::views::{
+    self, Crumb, ItemRow, ListLink, OverloadEntry, Shell, SidebarList, breadcrumbs,
+    description_toggle, item_table, link_list, main_heading, section_header,
+};
+use leptos::prelude::*;
 use rayon::prelude::*;
 use scraper::{ElementRef, Html, Selector};
 use std::collections::{HashMap, HashSet};
@@ -35,8 +39,8 @@ const STRINGDEX_STUB: &str = "(function(){var queued=window.StringdexOnload||[];
 
 pub const SITE_TITLE: &str = "Unity Scripting API";
 
-/// Attribution shown at the bottom of every page.
-const FOOTER: &str = r#"<footer class="unitydoc-footer"><p>Content &copy; Unity Technologies, licensed <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a>; code snippets under the <a href="{root}UNITY-COMPANION-LICENSE.txt">Unity Companion License v1.4</a>. Unofficial rustdoc-style site, not affiliated with Unity Technologies. Text is shown unchanged; use only while authoring Unity content. See <a href="https://unity.com/legal/docs-terms">Unity Documentation Terms of Use</a>.</p></footer>"#;
+/// Attribution shown at the bottom of every page (`{root}` is the prefix back to the site root).
+const FOOTER_HTML: &str = r#"<p>Content &copy; Unity Technologies, licensed <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a>; code snippets under the <a href="{root}UNITY-COMPANION-LICENSE.txt">Unity Companion License v1.4</a>. Unofficial rustdoc-style site, not affiliated with Unity Technologies. Text is shown unchanged; use only while authoring Unity content. See <a href="https://unity.com/legal/docs-terms">Unity Documentation Terms of Use</a>.</p>"#;
 
 const GLOBAL_NAMESPACE_LABEL: &str = "(global namespace)";
 
@@ -101,13 +105,13 @@ struct PageParts<'p> {
     /// Relative prefix from the page back to the site root (`../../`).
     root: &'p str,
     body_class: &'p str,
-    sidebar_html: &'p str,
-    main_html: &'p str,
+    sidebar: AnyView,
+    main: AnyView,
 }
 
 /// What a type page's header says besides its name: metadata lines and the base type.
 struct TypeHeader {
-    metadata_html: String,
+    metadata_html: Vec<String>,
     base_type_html: String,
 }
 
@@ -150,38 +154,52 @@ fn namespace_label(namespace: &str) -> &str {
     }
 }
 
-/// A generated example in rustdoc's code-block markup, labeled below the code like csdoc so
-/// it is never mistaken for Unity's docs. The `using` lines stay visible so the namespaces
-/// of the types used are clear.
-fn generated_block(code: &str, note: &str) -> String {
+/// Highlighted HTML for a piece of example code.
+fn highlight(code: &str) -> String {
     let mut highlighted = String::new();
     Highlighter::default().feed(code.trim(), &mut highlighted);
 
-    format!(
-        "<div class=\"example-wrap\"><pre class=\"rust\" data-generated=\"\"><code>{highlighted}</code></pre></div><p class=\"unitydoc-generated-note\">{note}</p>"
-    )
+    highlighted
 }
 
 /// An official example from another page of the same type, shown as written and credited to
 /// the page it comes from (it is Unity's text, not generated).
 fn official_block(code: &str, source_stem: &str, context: &PageContext) -> String {
-    let mut highlighted = String::new();
-    Highlighter::default().feed(code.trim(), &mut highlighted);
+    let source_link = context
+        .model
+        .links
+        .get(source_stem)
+        .map(|link| (link.class.to_string(), format!("{}{}", context.root, link.url)));
 
-    let source_link = match context.model.links.get(source_stem) {
-        Some(link) => format!(
-            "<a class=\"{}\" href=\"{}{}\">{}</a>",
-            link.class,
-            context.root,
-            link.url,
-            escape_html(source_stem)
-        ),
-        None => escape_html(source_stem),
-    };
+    views::official_example(highlight(code), source_stem.to_string(), source_link)
+}
 
-    format!(
-        "<div class=\"example-wrap\"><pre class=\"rust\"><code>{highlighted}</code></pre></div><p class=\"unitydoc-generated-note\">Example from Unity's documentation of {source_link}, which calls this overload.</p>"
-    )
+/// The links of the breadcrumb trail for a namespace: the site, then each ancestor.
+fn breadcrumb_trail(namespace: &str, root: &str) -> Vec<Crumb> {
+    let mut trail = vec![Crumb {
+        href: format!("{root}index.html"),
+        label: SITE_TITLE.to_string(),
+    }];
+
+    if !namespace.is_empty() {
+        let mut ancestors = Vec::new();
+        let mut current = Some(namespace);
+
+        while let Some(name) = current {
+            ancestors.push(name);
+            current = parent_namespace(name);
+        }
+        ancestors.reverse();
+
+        for name in ancestors {
+            trail.push(Crumb {
+                href: format!("{root}{}", crate::model::namespace_url(name)),
+                label: name.to_string(),
+            });
+        }
+    }
+
+    trail
 }
 
 impl<'a> Site<'a> {
@@ -237,7 +255,8 @@ impl<'a> Site<'a> {
         std::fs::create_dir_all(&self.output_dir).ok();
 
         // rustdoc loads these three through its own search loader; see the meta tags
-        // `data-search-js` and `data-stringdex-js` in `page`, and static/unitydoc-search.js.
+        // `data-search-js` and `data-stringdex-js` in `views::document`, and
+        // static/unitydoc-search.js.
         self.write("static.files/unitydoc-search.js", SEARCH_SCRIPT);
         self.write("static.files/unitydoc-stringdex.js", STRINGDEX_STUB);
         self.write("search.index/root.js", "");
@@ -261,101 +280,77 @@ impl<'a> Site<'a> {
 
     // ---------- page shell ----------
 
-    fn page(&self, parts: &PageParts) -> String {
-        let assets = self.assets;
-        let version = escape_html(&self.model.version);
-        let root = parts.root;
-        let short_title = escape_html(parts.title.split(" - ").next().unwrap_or(parts.title));
-
-        format!(
-            r##"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="unitydoc (rustdoc frontend)"><meta name="description" content="{description}"><title>{title}</title><link rel="stylesheet" href="{root}static.files/{normalize_css}"><link rel="stylesheet" href="{root}static.files/{rustdoc_css}"><link rel="stylesheet" href="{root}unitydoc.css"><meta name="rustdoc-vars" data-root-path="{root}" data-static-root-path="{root}static.files/" data-current-crate="unity" data-themes="" data-resource-suffix="" data-rustdoc-version="unitydoc" data-channel="stable" data-search-js="unitydoc-search.js" data-stringdex-js="unitydoc-stringdex.js" data-settings-js="{settings_js}"><script src="{root}static.files/{storage_js}"></script><script defer src="{root}static.files/{main_js}"></script><link rel="icon" type="image/svg+xml" href="{root}static.files/{favicon_svg}"><link rel="alternate icon" type="image/png" href="{root}static.files/{favicon_png}"></head><body class="rustdoc {body_class}" data-root="{root}"><a class="skip-main-content" href="#main-content">Skip to main content</a><rustdoc-topbar><h2><a href="#">{short_title}</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><h2><a href="{root}index.html">{site_title}</a><span class="version">{version}</span></h2></div><div class="sidebar-elems"><section id="rustdoc-toc">{sidebar_html}</section></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1">{main_html}{footer}</section></div></main></body></html>"##,
-            description = escape_html(parts.description),
-            title = escape_html(parts.title),
-            body_class = parts.body_class,
-            sidebar_html = parts.sidebar_html,
-            main_html = parts.main_html,
-            site_title = SITE_TITLE,
-            normalize_css = assets.normalize_css,
-            rustdoc_css = assets.rustdoc_css,
-            settings_js = assets.settings_js,
-            storage_js = assets.storage_js,
-            main_js = assets.main_js,
-            favicon_svg = assets.favicon_svg,
-            favicon_png = assets.favicon_png,
-            footer = FOOTER.replace("{root}", root),
+    fn page(&self, parts: PageParts) -> String {
+        views::document(
+            &Shell {
+                title: parts.title,
+                description: parts.description,
+                root: parts.root,
+                body_class: parts.body_class,
+                site_title: SITE_TITLE,
+                version: &self.model.version,
+                assets: self.assets,
+                footer_html: &FOOTER_HTML.replace("{root}", parts.root),
+            },
+            parts.sidebar,
+            parts.main,
         )
-    }
-
-    fn breadcrumbs(namespace: &str, root: &str) -> String {
-        let mut parts = vec![format!("<a href=\"{root}index.html\">{SITE_TITLE}</a>")];
-
-        if !namespace.is_empty() {
-            let mut ancestors = Vec::new();
-            let mut current = Some(namespace);
-
-            while let Some(name) = current {
-                ancestors.push(name);
-                current = parent_namespace(name);
-            }
-            ancestors.reverse();
-
-            for name in ancestors {
-                parts.push(format!(
-                    "<a href=\"{root}{}\">{}</a>",
-                    namespace_url(name),
-                    escape_html(name)
-                ));
-            }
-        }
-
-        format!("<div class=\"rustdoc-breadcrumbs\">{}</div>", parts.join("::<wbr>"))
     }
 
     // ---------- landing, namespaces, all items ----------
 
     fn landing_page(&self) -> String {
         let root = "";
-        let version = escape_html(&self.model.version);
+        let version = self.model.version.clone();
         let type_count = self.model.types.len();
         let member_count: usize =
             self.model.types.iter().map(|type_entry| type_entry.members.len()).sum();
 
-        let mut main_html = format!(
-            "<div class=\"main-heading\"><h1>{SITE_TITLE} <span>{version}</span></h1><rustdoc-toolbar></rustdoc-toolbar></div>"
-        );
-        let _ = write!(
-            main_html,
-            "<details class=\"toggle top-doc\" open><summary class=\"hideme\"><span>Expand description</span></summary><div class=\"docblock\"><p>Scripting API reference for Unity {version}: {} namespaces, {type_count} types and {member_count} members. Browse by namespace below, open the <a href=\"all.html\">list of all items</a>, or search with the search button above (or press <kbd>S</kbd> or <kbd>/</kbd>).</p></div></details>",
+        let description_html = format!(
+            "<p>Scripting API reference for Unity {}: {} namespaces, {type_count} types and {member_count} members. Browse by namespace below, open the <a href=\"all.html\">list of all items</a>, or search with the search button above (or press <kbd>S</kbd> or <kbd>/</kbd>).</p>",
+            escape_html(&version),
             self.model.namespaces.len()
         );
-        main_html.push_str("<h2 id=\"namespaces\" class=\"section-header\">Namespaces<a href=\"#namespaces\" class=\"anchor\">§</a></h2><dl class=\"item-table\">");
 
         let mut namespaces: Vec<&NamespaceEntry> = self.model.namespaces.values().collect();
         namespaces.sort_by_key(|namespace| namespace.name.to_lowercase());
 
-        let mut sidebar_html = String::from(
-            "<h2 class=\"location\"><a href=\"#\">Unity</a></h2><h3><a href=\"#namespaces\">Namespaces</a></h3><ul class=\"block mod\">",
-        );
-        for namespace in namespaces {
-            let label = namespace_label(&namespace.name);
-            main_html.push_str(&self.namespace_row(namespace, root, label));
-            let _ = write!(
-                sidebar_html,
-                "<li><a href=\"{}\">{}</a></li>",
-                namespace.url,
-                escape_html(label)
-            );
-        }
-        sidebar_html.push_str("</ul>");
-        main_html.push_str("</dl><p><a href=\"all.html\">List of all items</a></p>");
+        let rows: Vec<ItemRow> = namespaces
+            .iter()
+            .map(|namespace| self.namespace_row(namespace, root, namespace_label(&namespace.name)))
+            .collect();
+        let links: Vec<(String, String)> = namespaces
+            .iter()
+            .map(|namespace| (namespace.url.clone(), namespace_label(&namespace.name).to_string()))
+            .collect();
 
-        self.page(&PageParts {
+        let title = view! { {SITE_TITLE} " " <span>{version.clone()}</span> }.into_any();
+        let main = view! {
+            {main_heading(None, title, None)}
+            {description_toggle(description_html)}
+            {section_header("namespaces".into(), "Namespaces".into())}
+            {item_table(rows)}
+            <p>
+                <a href="all.html">"List of all items"</a>
+            </p>
+        }
+        .into_any();
+
+        self.page(PageParts {
             title: &format!("{SITE_TITLE} {}", self.model.version),
             description: "Unity scripting API reference",
             root,
             body_class: "mod",
-            sidebar_html: &sidebar_html,
-            main_html: &main_html,
+            sidebar: views::sidebar(
+                "Unity".into(),
+                vec![SidebarList {
+                    href: "#namespaces".into(),
+                    title: "Namespaces".into(),
+                    class: "mod".into(),
+                    links,
+                }],
+            ),
+            main,
         })
     }
 
@@ -363,17 +358,16 @@ impl<'a> Site<'a> {
         let root = root_for(&namespace.url);
         let label = namespace_label(&namespace.name);
 
-        let mut main_html = format!(
-            "<div class=\"main-heading\">{}<h1>Namespace <span>{}</span></h1><rustdoc-toolbar></rustdoc-toolbar></div>",
-            Self::breadcrumbs(parent_namespace(&namespace.name).unwrap_or(""), &root),
-            escape_html(label)
-        );
-        let mut sidebar_html = String::new();
+        let trail = breadcrumb_trail(parent_namespace(&namespace.name).unwrap_or(""), &root);
+        let title = view! { "Namespace " <span>{label.to_string()}</span> }.into_any();
+        let mut main: Vec<AnyView> = vec![main_heading(Some(breadcrumbs(trail)), title, None)];
+        let mut lists: Vec<SidebarList> = Vec::new();
 
         if !namespace.children.is_empty() {
-            let (children_table, children_sidebar) = self.child_namespaces(namespace, &root);
-            main_html.push_str(&children_table);
-            sidebar_html.push_str(&children_sidebar);
+            let (table, list) = self.child_namespaces(namespace, &root);
+            main.push(section_header("namespaces".into(), "Namespaces".into()));
+            main.push(table);
+            lists.push(list);
         }
 
         for kind in TypeKind::ALL {
@@ -388,63 +382,46 @@ impl<'a> Site<'a> {
             }
             types.sort_by_key(|type_entry| type_entry.name.to_lowercase());
 
-            let section_id = kind.section_id();
-            let _ = write!(
-                main_html,
-                "<h2 id=\"{section_id}\" class=\"section-header\">{}<a href=\"#{section_id}\" class=\"anchor\">§</a></h2><dl class=\"item-table\">",
-                kind.plural()
-            );
-            let _ = write!(
-                sidebar_html,
-                "<h3><a href=\"#{section_id}\">{}</a></h3><ul class=\"block {}\">",
-                kind.plural(),
-                kind.rustdoc_class()
-            );
+            lists.push(SidebarList {
+                href: format!("#{}", kind.section_id()),
+                title: kind.plural().to_string(),
+                class: kind.rustdoc_class().to_string(),
+                links: types
+                    .iter()
+                    .map(|type_entry| {
+                        (format!("{root}{}", type_entry.url), type_entry.name.clone())
+                    })
+                    .collect(),
+            });
 
-            for type_entry in &types {
-                let _ = write!(
-                    sidebar_html,
-                    "<li><a href=\"{root}{}\">{}</a></li>",
-                    type_entry.url,
-                    escape_html(&type_entry.name)
-                );
-            }
-            sidebar_html.push_str("</ul>");
-
-            for type_entry in types {
-                let _ = write!(
-                    main_html,
-                    "<dt><a class=\"{}\" href=\"{root}{}\">{}</a></dt><dd>{}</dd>",
-                    kind.rustdoc_class(),
-                    type_entry.url,
-                    escape_html(&type_entry.name),
-                    escape_html(&first_sentence(&type_entry.summary))
-                );
-            }
-            main_html.push_str("</dl>");
+            main.push(section_header(kind.section_id().into(), kind.plural().into()));
+            main.push(item_table(
+                types
+                    .into_iter()
+                    .map(|type_entry| ItemRow {
+                        class: kind.rustdoc_class().to_string(),
+                        href: format!("{root}{}", type_entry.url),
+                        name: type_entry.name.clone(),
+                        description: first_sentence(&type_entry.summary),
+                    })
+                    .collect(),
+            ));
         }
 
-        let sidebar_html = format!(
-            "<h2 class=\"location\"><a href=\"#\">{}</a></h2>{sidebar_html}",
-            escape_html(label)
-        );
-
-        self.page(&PageParts {
+        self.page(PageParts {
             title: &format!("{label} - {SITE_TITLE}"),
             description: "",
             root: &root,
             body_class: "mod",
-            sidebar_html: &sidebar_html,
-            main_html: &main_html,
+            sidebar: views::sidebar(label.to_string(), lists),
+            main: view! { {main} }.into_any(),
         })
     }
 
     /// The "Namespaces" table of a namespace page and its sidebar list.
-    fn child_namespaces(&self, namespace: &NamespaceEntry, root: &str) -> (String, String) {
-        let mut table = String::from(
-            "<h2 id=\"namespaces\" class=\"section-header\">Namespaces<a href=\"#namespaces\" class=\"anchor\">§</a></h2><dl class=\"item-table\">",
-        );
-        let mut sidebar_items = String::new();
+    fn child_namespaces(&self, namespace: &NamespaceEntry, root: &str) -> (AnyView, SidebarList) {
+        let mut rows = Vec::new();
+        let mut links = Vec::new();
 
         for child_name in &namespace.children {
             let Some(child) = self.model.namespaces.get(child_name) else {
@@ -453,26 +430,23 @@ impl<'a> Site<'a> {
             let short_name =
                 child_name.strip_prefix(&format!("{}.", namespace.name)).unwrap_or(child_name);
 
-            table.push_str(&self.namespace_row(child, root, short_name));
-            let _ = write!(
-                sidebar_items,
-                "<li><a href=\"{root}{}\">{}</a></li>",
-                child.url,
-                escape_html(short_name)
-            );
+            rows.push(self.namespace_row(child, root, short_name));
+            links.push((format!("{root}{}", child.url), short_name.to_string()));
         }
-        table.push_str("</dl>");
 
-        let sidebar = format!(
-            "<h3><a href=\"#namespaces\">Namespaces</a></h3><ul class=\"block mod\">{sidebar_items}</ul>"
-        );
+        let list = SidebarList {
+            href: "#namespaces".into(),
+            title: "Namespaces".into(),
+            class: "mod".into(),
+            links,
+        };
 
-        (table, sidebar)
+        (item_table(rows), list)
     }
 
     /// One row of a namespace table: link plus a count summary (Unity has no
     /// namespace descriptions, so only counts are shown, never invented prose).
-    fn namespace_row(&self, namespace: &NamespaceEntry, root: &str, label: &str) -> String {
+    fn namespace_row(&self, namespace: &NamespaceEntry, root: &str, label: &str) -> ItemRow {
         let mut counts = Vec::new();
 
         for kind in TypeKind::ALL {
@@ -489,19 +463,17 @@ impl<'a> Site<'a> {
             }
         }
 
-        format!(
-            "<dt><a class=\"mod\" href=\"{root}{}\">{}</a></dt><dd>{}</dd>",
-            namespace.url,
-            escape_html(label),
-            counts.join(", ")
-        )
+        ItemRow {
+            class: "mod".into(),
+            href: format!("{root}{}", namespace.url),
+            name: label.to_string(),
+            description: counts.join(", "),
+        }
     }
 
     fn all_items_page(&self) -> String {
         let root = "";
-        let mut main_html = String::from(
-            "<div class=\"main-heading\"><h1>List of all items</h1><rustdoc-toolbar></rustdoc-toolbar></div>",
-        );
+        let mut main: Vec<AnyView> = vec![main_heading(None, "List of all items".into_any(), None)];
 
         for kind in TypeKind::ALL {
             let mut types: Vec<&TypeEntry> =
@@ -510,36 +482,29 @@ impl<'a> Site<'a> {
                 (type_entry.namespace.to_lowercase(), type_entry.name.to_lowercase())
             });
 
-            let _ = write!(
-                main_html,
-                "<h3 id=\"{}\">{}</h3><ul class=\"all-items\">",
-                kind.section_id(),
-                kind.plural()
-            );
-            for type_entry in types {
-                let qualified_name = if type_entry.namespace.is_empty() {
-                    type_entry.name.clone()
-                } else {
-                    format!("{}.{}", type_entry.namespace, type_entry.name)
-                };
-                let _ = write!(
-                    main_html,
-                    "<li><a class=\"{}\" href=\"{}\">{}</a></li>",
-                    kind.rustdoc_class(),
-                    type_entry.url,
-                    escape_html(&qualified_name)
-                );
-            }
-            main_html.push_str("</ul>");
+            let links = types
+                .into_iter()
+                .map(|type_entry| ListLink {
+                    class: kind.rustdoc_class().to_string(),
+                    href: type_entry.url.clone(),
+                    label: if type_entry.namespace.is_empty() {
+                        type_entry.name.clone()
+                    } else {
+                        format!("{}.{}", type_entry.namespace, type_entry.name)
+                    },
+                })
+                .collect();
+
+            main.push(link_list(kind.section_id().into(), kind.plural().into(), links));
         }
 
-        self.page(&PageParts {
+        self.page(PageParts {
             title: &format!("All items - {SITE_TITLE}"),
             description: "",
             root,
             body_class: "mod",
-            sidebar_html: "<h2 class=\"location\"><a href=\"#\">All items</a></h2>",
-            main_html: &main_html,
+            sidebar: views::sidebar("All items".into(), Vec::new()),
+            main: view! { {main} }.into_any(),
         })
     }
 
@@ -560,28 +525,22 @@ impl<'a> Site<'a> {
         let top_docs_html = blocks_html(&Self::top_doc_blocks(page_content), &context);
         let example_pool = self.example_pool(type_entry, page_content);
 
-        let mut main_html = format!(
-            "<div class=\"main-heading\">{}<h1>{} <span class=\"{}\">{}</span></h1><rustdoc-toolbar></rustdoc-toolbar><span class=\"sub-heading\"><a class=\"src\" href=\"{}\">View original</a></span></div>",
-            Self::breadcrumbs(&type_entry.namespace, &root),
-            type_entry.kind.title(),
-            type_entry.kind.rustdoc_class(),
-            escape_html(&type_entry.name),
-            original_url(&self.model.version, &type_entry.stem)
-        );
-        let _ = write!(
-            main_html,
-            "<pre class=\"rust item-decl\"><code>{declaration}</code></pre>{}",
-            header.metadata_html
-        );
-        let _ = write!(
-            main_html,
-            "<details class=\"toggle top-doc\" open><summary class=\"hideme\"><span>Expand description</span></summary><div class=\"docblock\">{top_docs_html}</div></details>"
-        );
-
-        let mut sidebar_html = format!(
-            "<h2 class=\"location\"><a href=\"#\">{}</a></h2>",
-            escape_html(&type_entry.name)
-        );
+        let title = view! {
+            {type_entry.kind.title()} " "
+            <span class=type_entry.kind.rustdoc_class()>{type_entry.name.clone()}</span>
+        }
+        .into_any();
+        let trail = breadcrumb_trail(&type_entry.namespace, &root);
+        let mut main: Vec<AnyView> = vec![
+            main_heading(
+                Some(breadcrumbs(trail)),
+                title,
+                Some(original_url(&self.model.version, &type_entry.stem)),
+            ),
+            views::declaration(declaration, header.metadata_html),
+            description_toggle(top_docs_html),
+        ];
+        let mut lists: Vec<SidebarList> = Vec::new();
 
         for section in Section::ALL {
             let members: Vec<&MemberEntry> =
@@ -590,35 +549,29 @@ impl<'a> Site<'a> {
                 continue;
             }
 
-            let _ = write!(
-                main_html,
-                "<h2 id=\"{id}\" class=\"section-header\">{title}<a href=\"#{id}\" class=\"anchor\">§</a></h2><div class=\"impl-items\">",
-                id = section.id(),
-                title = section.title()
-            );
-            let _ = write!(
-                sidebar_html,
-                "<h3><a href=\"#{}\">{}</a></h3><ul class=\"block {}\">",
-                section.id(),
-                section.title(),
-                section.css_class()
-            );
-
-            for member in members {
-                main_html.push_str(&self.member_html(type_entry, member, &context, &example_pool));
-                let _ = write!(
-                    sidebar_html,
-                    "<li><a href=\"#{}\">{}</a></li>",
-                    member.anchor,
-                    escape_html(&member.name)
-                );
+            let mut entries_html = String::new();
+            for member in &members {
+                entries_html.push_str(&self.member_html(
+                    type_entry,
+                    member,
+                    &context,
+                    &example_pool,
+                ));
             }
 
-            main_html.push_str("</div>");
-            sidebar_html.push_str("</ul>");
+            main.push(views::impl_items(section.id().into(), section.title().into(), entries_html));
+            lists.push(SidebarList {
+                href: format!("#{}", section.id()),
+                title: section.title().to_string(),
+                class: section.css_class().to_string(),
+                links: members
+                    .iter()
+                    .map(|member| (format!("#{}", member.anchor), member.name.clone()))
+                    .collect(),
+            });
         }
 
-        Some(self.page(&PageParts {
+        Some(self.page(PageParts {
             title: &format!(
                 "{} in {} - {SITE_TITLE}",
                 type_entry.name,
@@ -627,15 +580,15 @@ impl<'a> Site<'a> {
             description: &first_sentence(&type_entry.summary),
             root: &root,
             body_class: type_entry.kind.slug(),
-            sidebar_html: &sidebar_html,
-            main_html: &main_html,
+            sidebar: views::sidebar(type_entry.name.clone(), lists),
+            main: view! { {main} }.into_any(),
         }))
     }
 
     /// Metadata lines under the title ("Inherits from: ...") and the base type's link.
     fn type_header(page_content: ElementRef, context: &PageContext) -> TypeHeader {
         let mut header = TypeHeader {
-            metadata_html: String::new(),
+            metadata_html: Vec::new(),
             base_type_html: String::new(),
         };
         let Some(header_block) = unity_html::header_block(page_content) else {
@@ -661,7 +614,7 @@ impl<'a> Site<'a> {
             if text.starts_with("Inherits from") {
                 header.base_type_html = line_html.replace("Inherits from: ", "").trim().to_string();
             }
-            let _ = write!(header.metadata_html, "<p class=\"unity-meta\">{line_html}</p>");
+            header.metadata_html.push(line_html);
         }
 
         header
@@ -767,7 +720,13 @@ impl<'a> Site<'a> {
 
         let Some(page_content) = page_content else {
             self.failed_members.fetch_add(1, Ordering::Relaxed);
-            return Self::member_without_page(member);
+
+            return views::member_without_page(
+                member.anchor.clone(),
+                member.section.css_class().to_string(),
+                member.name.clone(),
+                member.description.clone(),
+            );
         };
 
         let overloads = unity_html::overloads(page_content);
@@ -789,16 +748,6 @@ impl<'a> Site<'a> {
             })
             .collect()
     }
-    /// Fallback entry for a member whose own page could not be read: just its table row.
-    fn member_without_page(member: &MemberEntry) -> String {
-        format!(
-            "<details class=\"toggle method-toggle\" open><summary><section id=\"{anchor}\" class=\"{css}\"><h4 class=\"code-header\"><a href=\"#{anchor}\" class=\"fn\">{name}</a></h4></section></summary><div class=\"docblock\"><p>{description}</p></div></details>",
-            anchor = member.anchor,
-            css = member.section.css_class(),
-            name = escape_html(&member.name),
-            description = escape_html(&member.description)
-        )
-    }
 
     fn overload_infos(overloads: &[Vec<ElementRef>]) -> Vec<OverloadInfo> {
         overloads
@@ -818,9 +767,7 @@ impl<'a> Site<'a> {
             .collect()
     }
 
-    /// One overload as a collapsible entry. Entries stay direct children of `.impl-items` so
-    /// rustdoc's indent and arrow rules (`.impl-items > details.toggle > summary::before`)
-    /// apply unchanged.
+    /// One overload as a collapsible entry.
     fn overload_entry(
         &self,
         scope: &MemberScope,
@@ -858,41 +805,34 @@ impl<'a> Site<'a> {
         } else {
             format!("{}-overload-{index}", member.anchor)
         };
-        let header = if declarations.is_empty() {
-            format!("<a href=\"#{id}\" class=\"fn\">{}</a>", escape_html(&member.name))
+        let header_html = if declarations.is_empty() {
+            let mut link = String::new();
+            let _ =
+                write!(link, "<a href=\"#{id}\" class=\"fn\">{}</a>", escape_html(&member.name));
+            link
         } else {
             declarations.join("<br>")
         };
-        let original_link = if index == 0 {
-            format!(
-                "<a class=\"src rightside\" href=\"{}\">Original</a>",
-                original_url(&self.model.version, &member.stem)
-            )
-        } else {
-            String::new()
-        };
-        let overload_label = if overload_count > 1 {
-            format!(
-                "<span class=\"overload-label\">Overload {} of {overload_count}</span>",
-                index + 1
-            )
-        } else {
-            String::new()
-        };
-        let extra_classes = match (overload_count > 1, index) {
-            (false, _) => "",
-            (true, 0) => " overload",
-            (true, _) => " overload overload-next",
-        };
-        let section_class = if member.section == Section::Variants {
-            "variant"
-        } else {
-            member.section.css_class()
-        };
 
-        format!(
-            "<details class=\"toggle method-toggle{extra_classes}\" open><summary><section id=\"{id}\" class=\"{section_class}\">{original_link}<a href=\"#{id}\" class=\"anchor\">§</a>{overload_label}<h4 class=\"code-header\">{header}</h4></section></summary><div class=\"docblock\">{docs_html}</div></details>"
-        )
+        views::overload_entry(OverloadEntry {
+            id,
+            section_class: if member.section == Section::Variants {
+                "variant".to_string()
+            } else {
+                member.section.css_class().to_string()
+            },
+            extra_classes: match (overload_count > 1, index) {
+                (false, _) => "",
+                (true, 0) => " overload",
+                (true, _) => " overload overload-next",
+            }
+            .to_string(),
+            original_href: (index == 0).then(|| original_url(&self.model.version, &member.stem)),
+            label: (overload_count > 1)
+                .then(|| format!("Overload {} of {overload_count}", index + 1)),
+            header_html,
+            docs_html,
+        })
     }
 
     /// The example for an overload that has none of its own, in this order:
@@ -935,9 +875,9 @@ impl<'a> Site<'a> {
             examples::adapt_example(self.model, type_entry, section, signature, &donors)
         {
             return Some(ShownExample {
-                block_html: generated_block(
-                    &code,
-                    "Example adapted by unitydoc from another overload's example; only the arguments were changed to fit this signature.",
+                block_html: views::generated_example(
+                    highlight(&code),
+                    "Example adapted by unitydoc from another overload's example; only the arguments were changed to fit this signature.".to_string(),
                 ),
                 kind: ExampleKind::Adapted,
             });
@@ -945,14 +885,15 @@ impl<'a> Site<'a> {
 
         examples::member_example(self.model, type_entry, section, signature).map(|code| {
             ShownExample {
-                block_html: generated_block(
-                    &code,
-                    "Example generated by unitydoc from the declaration; no official example exists.",
+                block_html: views::generated_example(
+                    highlight(&code),
+                    "Example generated by unitydoc from the declaration; no official example exists.".to_string(),
                 ),
                 kind: ExampleKind::Generated,
             }
         })
     }
+
     /// Official examples to adapt, as `(signature, example code)` pairs: sibling overloads'
     /// own examples (nearest first), then examples from elsewhere in the type.
     fn example_donors(
@@ -1136,5 +1077,14 @@ mod tests {
     #[test]
     fn json_escapes() {
         assert_eq!(json_string("a\"b</"), "\"a\\\"b\\u003c/\"");
+    }
+
+    #[test]
+    fn breadcrumb_trail_walks_up_the_namespaces() {
+        let trail = breadcrumb_trail("A.B", "../../");
+        let labels: Vec<&str> = trail.iter().map(|crumb| crumb.label.as_str()).collect();
+
+        assert_eq!(labels, [SITE_TITLE, "A", "A.B"]);
+        assert_eq!(trail[1].href, "../../A/index.html");
     }
 }
