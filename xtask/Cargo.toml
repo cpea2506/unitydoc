@@ -6,7 +6,7 @@ publish = false
 
 [dependencies]
 anyhow = "1"
-base64 = "0.22"
+base64 = "0.23"
 # binaryen (wasm-opt) compiled from source as a normal dependency, so nothing has to be installed.
 wasm-opt = "0.133"
 # Checks that the optimized file is plain, standard WebAssembly that browsers can load.
