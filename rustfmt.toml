@@ -1,0 +1,3 @@
+# Airy layout: every call, struct literal, array and chain that does not fit on one
+# short line is spread over one line per item.
+use_small_heuristics = "Off"
