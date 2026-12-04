@@ -39,7 +39,7 @@ Each is labeled on the page. All of this lives in `src/examples/` and never runs
 | `src/views.rs`                        | page markup as Leptos views rendered to static HTML, in rustdoc's DOM      |
 | `src/examples/`                       | declarations, literals, generation, adaptation and reuse of examples        |
 | `src/linkcheck.rs`                    | local link checker (report only; an error in strict mode)                   |
-| `static/`                             | unitydoc's small additions: search backend for rustdoc's search UI, CSS     |
+| `static/`                             | unitydoc's small additions: search backend, namespace sidebar, CSS         |
 | `tests/`                              | `smoke.rs` end-to-end test and the self-authored fixture docs               |
 | `LICENSE`, `THIRD-PARTY-NOTICES.md`, `UNITY-COMPANION-LICENSE.txt` | licenses that travel with every generated site |
 | `.github/workflows/checks.yml`        | format, lint, test                                                          |

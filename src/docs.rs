@@ -477,6 +477,8 @@ pub fn signature_html(block: ElementRef<'_>, context: &PageContext) -> String {
 
                 match child_data.name() {
                     "h2" => {}
+                    // The red notice (obsolete message) is shown separately, not in the code.
+                    "span" if is_notice(child_data) => {}
                     "a" => {
                         let href = child_data.attr("href").unwrap_or("");
                         let link_text = escape_html(&text_of(child_element));
@@ -630,7 +632,7 @@ pub fn signature_text(block: ElementRef<'_>) -> String {
     for child in block.children() {
         match child.value() {
             Node::Text(node_text) => text.push_str(node_text),
-            Node::Element(data) if data.name() != "h2" => {
+            Node::Element(data) if data.name() != "h2" && !is_notice(data) => {
                 if let Some(child_element) = ElementRef::wrap(child) {
                     text.push_str(&child_element.text().collect::<String>());
                 }
@@ -640,6 +642,34 @@ pub fn signature_text(block: ElementRef<'_>) -> String {
     }
 
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The red `<span>` Unity puts in a declaration block to warn that the member is obsolete.
+fn is_notice(element: &scraper::node::Element) -> bool {
+    element.name() == "span"
+        && element.attr("style").is_some_and(|style| style.replace(' ', "").contains("color:red"))
+}
+
+/// The obsolete notice of a declaration block, with Unity's leading "Obsolete" word removed
+/// (it may be empty when Unity gave no message), or `None` when the member is not obsolete.
+pub fn obsolete_message(block: ElementRef<'_>) -> Option<String> {
+    let notice = block
+        .children()
+        .filter_map(ElementRef::wrap)
+        .find(|child| is_notice(child.value()))
+        .map(text_of)?;
+    if notice.is_empty() {
+        return None;
+    }
+
+    let message = notice
+        .strip_prefix("Obsolete")
+        .unwrap_or(&notice)
+        .trim_start_matches([':', ' '])
+        .trim()
+        .to_string();
+
+    Some(message)
 }
 
 /// Declarations in a subsection (`div.signature` holds one block per overload form).

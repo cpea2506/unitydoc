@@ -1,19 +1,35 @@
-// unitydoc search backend for rustdoc's own search UI.
+// unitydoc search, loaded by rustdoc's main.js in place of rustdoc's search.js.
+// It reads unitydoc's index (search.index/root.js -> window.searchIndex) and renders
+// results with rustdoc's markup, so rustdoc's stylesheet, tabs and keyboard
+// handling apply unchanged.
 //
-// rustdoc's main.js owns the UI (toolbar button, S and / keys, search bar, Exit,
-// results area). It loads this file as its "search-js". We only fill the results
-// area from our index. Index (search-index.js, loaded on first use):
-//   window.UNITYDOC_INDEX = {ns:[...], rows:[[kind, nsIndex, name, url, desc], ...]}
-// Kind codes MUST match TypeKind::search_code / Section::search_code in the Rust source.
+// Index: { ns: [namespace names],
+//          t: [[kind, nsIndex, name, url, description]],      types and namespaces
+//          m: [[kind, typeIndex, name, anchor, description]] } members
+// Kind codes MUST match TypeKind::search_code and Section::search_code in the Rust source.
 (function () {
   "use strict";
-  var KINDS = [
-    "namespace",
-    "class",
-    "struct",
-    "interface",
-    "enum",
-    "constructor",
+  const state = window.searchState;
+  if (!state) return;
+
+  // Kind codes: [search filter name, rustdoc class, label].
+  const KINDS = [
+    ["namespace", "mod", "namespace"],
+    ["class", "struct", "class"],
+    ["struct", "struct", "struct"],
+    ["interface", "trait", "interface"],
+    ["enum", "enum", "enum"],
+    ["ctor", "method", "constructor"],
+    ["method", "method", "method"],
+    ["property", "structfield", "property"],
+    ["message", "method", "message"],
+    ["event", "structfield", "event"],
+    ["operator", "method", "operator"],
+    ["variant", "variant", "variant"],
+    ["delegate", "type", "delegate"],
+  ];
+  const MEMBER_KINDS = new Set([
+    "ctor",
     "method",
     "property",
     "message",
@@ -21,160 +37,210 @@
     "operator",
     "variant",
     "delegate",
-  ];
-  // rustdoc CSS class for the name color, by kind code.
-  var COLORS = [
-    "mod",
-    "struct",
-    "struct",
-    "trait",
-    "enum",
-    "fn",
-    "fn",
-    "structfield",
-    "fn",
-    "fn",
-    "fn",
-    "variant",
-    "type",
-  ];
-  var MAX = 100;
-  var state = window.searchState;
-  if (!state) return;
-  var root = (document.body && document.body.getAttribute("data-root")) || "";
-  var timer = null;
+  ]);
+  const MAX_RESULTS = 200;
+  const root = window.rootPath || "";
 
-  function esc(t) {
-    return String(t).replace(/[&<>"]/g, function (c) {
-      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
+  const esc = (s) =>
+    String(s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+
+  // "UnityEngine." for a namespace index, "" for the global namespace.
+  const nsPrefix = (idx, i) => (idx.ns[i] ? idx.ns[i] + "." : "");
+
+  let typeKeys = null;
+  let memberKeys = null;
+  function prepare() {
+    const idx = window.searchIndex;
+    typeKeys = idx.t.map((t) => {
+      const plain = t[2].toLowerCase();
+      return {
+        last: plain.split(".").pop(),
+        full: t[0] === 0 ? plain : nsPrefix(idx, t[1]).toLowerCase() + plain,
+      };
     });
+    memberKeys = idx.m.map((m) => m[2].toLowerCase());
   }
 
-  function score(row, q) {
-    var name = row[2].toLowerCase();
-    var last = name.slice(name.lastIndexOf(".") + 1);
-    var s;
-    if (q.indexOf(".") >= 0) {
-      if (name === q) s = 0;
-      else if (name.indexOf(q) === 0) s = 1;
-      else if (name.indexOf(q) > 0) s = 3;
-      else return -1;
-    } else if (last === q) s = 0;
-    else if (last.indexOf(q) === 0) s = 1;
-    else if (name.indexOf(q) === 0) s = 2;
-    else if (last.indexOf(q) > 0) s = 3;
-    else return -1;
-    return s * 2 + (row[0] <= 4 ? 0 : 1); // types and namespaces before members
+  function score(name, q) {
+    if (name === q) return 0;
+    if (name.startsWith(q)) return 1;
+    const i = name.indexOf(q);
+    return i > 0 ? 2 + Math.min(i, 20) / 100 : -1;
   }
 
-  function search(q) {
-    var data = window.UNITYDOC_INDEX;
-    var hits = [];
-    for (var i = 0; i < data.rows.length; i++) {
-      var sc = score(data.rows[i], q);
-      // Ties: core UnityEngine namespace first, then shorter names.
-      if (sc >= 0)
-        hits.push([
-          sc,
-          (data.ns[data.rows[i][1]] === "UnityEngine" ? 0 : 1000) +
-            data.rows[i][2].length,
-          data.rows[i],
-        ]);
+  function search(raw) {
+    const idx = window.searchIndex;
+    let q = raw.trim().toLowerCase();
+    let kind = null;
+    const m = q.match(/^([a-z]+):\s*(.*)$/);
+    if (m && KINDS.some((k) => k[0] === m[1])) {
+      kind = m[1];
+      q = m[2];
     }
-    hits.sort(function (a, b) {
-      return a[0] - b[0] || a[1] - b[1];
-    });
-    return hits.slice(0, MAX).map(function (h) {
-      return h[2];
-    });
-  }
-
-  function renderInto(out, rows, query) {
-    var ns = window.UNITYDOC_INDEX.ns;
-    if (!query) {
-      out.innerHTML = "";
-      return;
-    }
-    if (!rows.length) {
-      out.innerHTML =
-        '<div class="search-failed"><p>No results found for <b>' +
-        esc(query) +
-        "</b>.</p></div>";
-      return;
-    }
-    out.innerHTML =
-      '<div class="search-results active">' +
-      rows
-        .map(function (r) {
-          var where = ns[r[1]] || "";
-          var parts = r[2].split(".");
-          var short = parts.pop();
-          var prefix =
-            (where ? where + "::" : "") +
-            (parts.length ? parts.join("::") + "::" : "");
-          return (
-            '<a href="' +
-            root +
-            esc(r[3]) +
-            '"><span class="result-name"><span class="typename">' +
-            KINDS[r[0]] +
-            '</span>&nbsp;<span class="path">' +
-            esc(prefix) +
-            '</span><span class="' +
-            COLORS[r[0]] +
-            '">' +
-            esc(short) +
-            '</span></span><div class="desc">' +
-            esc(r[4]) +
-            "</div></a>"
-          );
-        })
-        .join("") +
-      "</div>";
-  }
-
-  function run(input) {
-    var q = input.value.trim().toLowerCase();
-    renderInto(state.outputElement(), q ? search(q) : [], input.value.trim());
-  }
-
-  function attach() {
-    var input = state.inputElement();
-    if (!input) return;
-    var form = input.closest("form");
-    if (form) {
-      form.classList.remove("loading");
-      // Enter opens the first result instead of reloading the page.
-      form.addEventListener("submit", function (e) {
-        e.preventDefault();
-        var first = state.outputElement().querySelector(".search-results a");
-        if (first) window.location.href = first.getAttribute("href");
+    q = q.replace(/\s+/g, "").replace(/::/g, ".");
+    if (!q) return [];
+    const dot = q.lastIndexOf(".");
+    const prefix = dot > 0 ? q.slice(0, dot) : "";
+    const name = dot > 0 ? q.slice(dot + 1) : q;
+    const results = [];
+    for (let i = 0; i < idx.t.length; i++) {
+      const t = idx.t[i];
+      const k = KINDS[t[0]];
+      if (kind && k[0] !== kind) continue;
+      const key = typeKeys[i];
+      let s;
+      if (t[0] === 0) {
+        s = score(key.full, q);
+        if (s < 0) s = score(key.last, q);
+      } else {
+        if (prefix && !key.full.includes(prefix)) continue;
+        s = score(key.last, name || key.last);
+        if (s < 0 && dot < 0 && key.full.includes(q)) s = 3;
+      }
+      if (s < 0) continue;
+      const ns =
+        t[0] === 0
+          ? t[2].includes(".")
+            ? t[2].slice(0, t[2].lastIndexOf(".") + 1)
+            : ""
+          : nsPrefix(idx, t[1]);
+      const shown = t[0] === 0 ? t[2].slice(ns.length) : t[2];
+      results.push({
+        s: s + t[2].length / 1000,
+        k,
+        path: ns,
+        name: shown,
+        href: root + t[3],
+        desc: t[4],
       });
     }
-    input.addEventListener("input", function () {
-      clearTimeout(timer);
-      timer = setTimeout(function () {
-        run(input);
-      }, 60);
-    });
-    var initial = state.getQueryStringParams().search;
-    if (initial) {
-      input.value = initial;
-      run(input);
-    } else if (input.value) {
-      run(input);
-    } else {
-      state.outputElement().innerHTML = "";
+    if (!kind || MEMBER_KINDS.has(kind)) {
+      for (let i = 0; i < idx.m.length; i++) {
+        const mm = idx.m[i];
+        const k = KINDS[mm[0]];
+        if (kind && k[0] !== kind) continue;
+        let s = score(memberKeys[i], name);
+        if (s < 0 || s > 1.5) continue; // members: exact or prefix matches only
+        const ownerKey = typeKeys[mm[1]];
+        if (
+          prefix &&
+          !ownerKey.full.endsWith(prefix) &&
+          !ownerKey.last.includes(prefix)
+        )
+          continue;
+        if (
+          prefix &&
+          (ownerKey.last === prefix || ownerKey.full.endsWith("." + prefix))
+        )
+          s -= 0.4;
+        const owner = idx.t[mm[1]];
+        results.push({
+          s: s + 0.5 + mm[2].length / 1000,
+          k,
+          path: nsPrefix(idx, owner[1]) + owner[2] + ".",
+          name: mm[2],
+          href: root + owner[3] + "#" + mm[3],
+          desc: mm[4] || "",
+        });
+      }
+    }
+    results.sort((a, b) => a.s - b.s);
+    return results.slice(0, MAX_RESULTS);
+  }
+
+  // Long dotted paths wrap at the dots instead of in the middle of a word.
+  function breakable(s) {
+    return esc(s).replace(/([.,])/g, "$1<wbr>");
+  }
+
+  function render(raw) {
+    const out = state.outputElement();
+    if (!out) return;
+    const results = search(raw);
+    let rows = "";
+    for (const r of results) {
+      rows +=
+        `<a class="result-${r.k[1]}" href="${esc(r.href)}"><span class="result-name">` +
+        `<span class="typename">${r.k[2]}</span><div class="path">${breakable(r.path)}<span class="${r.k[1]}">${breakable(r.name)}</span></div>` +
+        `</span><div class="desc">${esc(r.desc)}</div></a>`;
+    }
+    const count =
+      results.length >= MAX_RESULTS ? MAX_RESULTS + "+" : results.length;
+    const body = results.length
+      ? `<ul class="search-results active">${rows}</ul>`
+      : `<div class="search-failed active">No results :(<br/>Try a shorter query, a dotted path like <code>transform.translate</code>, or a kind filter such as <code>method:</code>.</div>`;
+    out.innerHTML = `<div id="search-tabs"><button class="selected">In Names<span class="count">&nbsp;(${count})&nbsp;</span></button></div><div id="results">${body}</div>`;
+    const switcher = document.querySelector(".search-switcher");
+    if (switcher) switcher.textContent = "Search results";
+    state.showResults();
+    document.title = `"${raw.trim()}" Search - Unity`;
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set("search", raw);
+      history.replaceState(null, "", url);
+    } catch (e) {
+      /* file:// */
     }
   }
 
-  // The index is large (several MB), so it loads only when search is first used.
-  if (window.UNITYDOC_INDEX) {
-    attach();
-  } else {
-    var script = document.createElement("script");
-    script.src = root + "search-index.js";
-    script.onload = attach;
-    document.head.appendChild(script);
+  // The index arrives through rustdoc's own loader (search.index/root.js).
+  function whenIndex(cb) {
+    if (window.searchIndex) {
+      if (!typeKeys) prepare();
+      cb();
+    } else {
+      setTimeout(() => whenIndex(cb), 25);
+    }
   }
+
+  const input = state.inputElement();
+  if (!input) return;
+  document
+    .querySelectorAll(".search-form.loading")
+    .forEach((f) => f.classList.remove("loading"));
+  if (input.form)
+    input.form.addEventListener("submit", (e) => e.preventDefault());
+
+  let timer = null;
+  const run = () => {
+    const q = input.value;
+    if (!q.trim()) {
+      state.hideResults();
+      return;
+    }
+    whenIndex(() => render(q));
+  };
+  input.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = setTimeout(run, 100);
+  });
+  input.addEventListener("keydown", (e) => {
+    const first = document.querySelector("#results .search-results a");
+    if (e.key === "Enter" && first) {
+      e.preventDefault();
+      window.location.href = first.href;
+    } else if (e.key === "ArrowDown" && first) {
+      e.preventDefault();
+      first.focus();
+    }
+  });
+  state.containerElement().addEventListener("keydown", (e) => {
+    const a = e.target.closest && e.target.closest(".search-results a");
+    if (!a) return;
+    if (e.key === "ArrowDown" && a.nextElementSibling) {
+      e.preventDefault();
+      a.nextElementSibling.focus();
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      (a.previousElementSibling || input).focus();
+    }
+  });
+
+  const params = state.getQueryStringParams();
+  if (!input.value && params.search) input.value = params.search;
+  if (input.value) run();
 })();

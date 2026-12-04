@@ -49,6 +49,18 @@ pub struct OverloadEntry {
     pub label: Option<String>,
     pub header_html: String,
     pub docs_html: String,
+    /// Unity's obsolete notice, shown under the declaration (empty when it gave no message).
+    pub obsolete: Option<String>,
+}
+
+/// The sidebar block that lists the other items of a type's namespace; the list itself is
+/// loaded from one file per namespace.
+pub struct ModuleNav {
+    /// Items file, relative to the page.
+    pub items_src: String,
+    /// File name of the current page, to mark it in the list.
+    pub current: String,
+    pub namespace: String,
 }
 
 /// The parts of a page that do not change with its content.
@@ -63,6 +75,7 @@ pub struct Shell<'a> {
     pub assets: &'a Assets,
     /// Attribution markup shown at the bottom of every page.
     pub footer_html: &'a str,
+    pub module_nav: Option<ModuleNav>,
 }
 
 /// Render a view to an HTML string. Leptos separates neighboring text nodes with `<!>` so a
@@ -77,6 +90,20 @@ pub fn document(shell: &Shell, sidebar: AnyView, main: AnyView) -> String {
     let root = shell.root;
     let short_title = shell.title.split(" - ").next().unwrap_or(shell.title).to_string();
     let static_file = |name: &str| format!("{root}static.files/{name}");
+
+    let module_nav = shell.module_nav.as_ref().map(|nav| {
+        view! {
+            <div
+                id="rustdoc-modnav"
+                data-unitydoc-items=nav.items_src.clone()
+                data-current=nav.current.clone()
+            >
+                <h2>
+                    <a href="index.html">{format!("In {}", nav.namespace)}</a>
+                </h2>
+            </div>
+        }
+    });
 
     let document = view! {
         <html lang="en">
@@ -104,6 +131,10 @@ pub fn document(shell: &Shell, sidebar: AnyView, main: AnyView) -> String {
                 />
                 <script src=static_file(&assets.storage_js)></script>
                 <script defer src=static_file(&assets.main_js)></script>
+                <script defer src=static_file("unitydoc.js")></script>
+                <noscript>
+                    <link rel="stylesheet" href=static_file(&assets.noscript_css) />
+                </noscript>
                 <link rel="icon" type="image/svg+xml" href=static_file(&assets.favicon_svg) />
                 <link rel="alternate icon" type="image/png" href=static_file(&assets.favicon_png) />
             </head>
@@ -125,6 +156,7 @@ pub fn document(shell: &Shell, sidebar: AnyView, main: AnyView) -> String {
                     </div>
                     <div class="sidebar-elems">
                         <section id="rustdoc-toc">{sidebar}</section>
+                        {module_nav}
                     </div>
                 </nav>
                 <div class="sidebar-resizer" title="Drag to resize sidebar"></div>
@@ -167,9 +199,19 @@ pub fn main_heading(
     title: AnyView,
     original_href: Option<String>,
 ) -> AnyView {
+    // Pages with a trail have an item path to copy.
+    let copy_button = breadcrumbs.is_some().then(|| {
+        view! {
+            {"\u{a0}"}
+            <button id="copy-path" title="Copy item path to clipboard">
+                "Copy item path"
+            </button>
+        }
+    });
+
     view! {
         <div class="main-heading">
-            {breadcrumbs} <h1>{title}</h1> <rustdoc-toolbar></rustdoc-toolbar>
+            {breadcrumbs} <h1>{title} {copy_button}</h1> <rustdoc-toolbar></rustdoc-toolbar>
             {original_href
                 .map(|href| {
                     view! {
@@ -212,6 +254,14 @@ pub fn section_header(id: String, title: String) -> AnyView {
     .into_any()
 }
 
+/// A dotted name whose long paths may wrap after each dot.
+fn breakable(name: &str) -> AnyView {
+    name.split_inclusive('.')
+        .map(|segment| view! { {segment.to_string()} <wbr /> })
+        .collect_view()
+        .into_any()
+}
+
 /// A rustdoc item table: one link and one description per row.
 pub fn item_table(rows: Vec<ItemRow>) -> AnyView {
     let rows = rows
@@ -220,7 +270,7 @@ pub fn item_table(rows: Vec<ItemRow>) -> AnyView {
             view! {
                 <dt>
                     <a class=row.class href=row.href>
-                        {row.name}
+                        {breakable(&row.name)}
                     </a>
                 </dt>
                 <dd>{row.description}</dd>
@@ -318,6 +368,7 @@ pub fn impl_items(id: String, title: String, entries_html: String) -> AnyView {
 pub fn overload_entry(entry: OverloadEntry) -> String {
     let anchor = format!("#{}", entry.id);
     let classes = format!("toggle method-toggle{}", entry.extra_classes);
+    let obsolete = entry.obsolete.as_deref().map(obsolete_text).map(obsolete_notice);
 
     render(view! {
         <details class=classes open>
@@ -339,10 +390,32 @@ pub fn overload_entry(entry: OverloadEntry) -> String {
                         .map(|text| view! { <span class="overload-label">{text}</span> })}
                     <h4 class="code-header" inner_html=entry.header_html></h4>
                 </section>
+                {obsolete}
             </summary>
             <div class="docblock" inner_html=entry.docs_html></div>
         </details>
     })
+}
+
+/// The text of the obsolete notice: Unity's message, or just "Obsolete" when it gave none.
+fn obsolete_text(message: &str) -> String {
+    if message.is_empty() {
+        "Obsolete".to_string()
+    } else {
+        format!("Obsolete: {message}")
+    }
+}
+
+/// rustdoc's `item-info` block for an obsolete member.
+fn obsolete_notice(text: String) -> impl IntoView {
+    view! {
+        <span class="item-info">
+            <div class="stab deprecated">
+                <span class="emoji">"👎"</span>
+                <span>{text}</span>
+            </div>
+        </span>
+    }
 }
 
 /// Entry for a member whose own page could not be read: just its table row.

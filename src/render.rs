@@ -8,17 +8,20 @@
 
 use crate::assets::Assets;
 use crate::docs::{
-    Highlighter, PageContext, blocks_html, children_html, code_text, escape_html,
+    Highlighter, PageContext, blocks_html, children_html, code_text, escape_html, obsolete_message,
     signature_blocks_of, signature_html, signature_text,
 };
 use crate::examples;
 use crate::images::Images;
 use crate::kind::{Section, TypeKind};
-use crate::model::{MemberEntry, Model, NamespaceEntry, TypeEntry, parent_namespace};
+use crate::model::{
+    MemberEntry, Model, NamespaceEntry, TypeEntry, namespace_folder, namespace_url,
+    parent_namespace,
+};
 use crate::source::Source;
 use crate::unity_html::{self, children_named, has_class, text_of};
 use crate::views::{
-    self, Crumb, ItemRow, ListLink, OverloadEntry, Shell, SidebarList, breadcrumbs,
+    self, Crumb, ItemRow, ListLink, ModuleNav, OverloadEntry, Shell, SidebarList, breadcrumbs,
     description_toggle, item_table, link_list, main_heading, section_header,
 };
 use leptos::prelude::*;
@@ -32,6 +35,7 @@ use std::sync::{LazyLock, Mutex};
 
 const STYLESHEET: &str = include_str!("../static/unitydoc.css");
 const SEARCH_SCRIPT: &str = include_str!("../static/unitydoc-search.js");
+const PAGE_SCRIPT: &str = include_str!("../static/unitydoc.js");
 
 /// rustdoc waits for its stringdex library before loading the search script; this stub
 /// just runs the queued callbacks.
@@ -107,6 +111,7 @@ struct PageParts<'p> {
     body_class: &'p str,
     sidebar: AnyView,
     main: AnyView,
+    module_nav: Option<ModuleNav>,
 }
 
 /// What a type page's header says besides its name: metadata lines and the base type.
@@ -193,7 +198,7 @@ fn breadcrumb_trail(namespace: &str, root: &str) -> Vec<Crumb> {
 
         for name in ancestors {
             trail.push(Crumb {
-                href: format!("{root}{}", crate::model::namespace_url(name)),
+                href: format!("{root}{}", namespace_url(name)),
                 label: name.to_string(),
             });
         }
@@ -259,15 +264,21 @@ impl<'a> Site<'a> {
         // static/unitydoc-search.js.
         self.write("static.files/unitydoc-search.js", SEARCH_SCRIPT);
         self.write("static.files/unitydoc-stringdex.js", STRINGDEX_STUB);
-        self.write("search.index/root.js", "");
+        self.write("search.index/root.js", &self.search_index());
+        self.write("static.files/unitydoc.js", PAGE_SCRIPT);
 
         self.write("unitydoc.css", STYLESHEET);
-        self.write("search-index.js", &self.search_index());
         self.write("index.html", &self.landing_page());
         self.write("all.html", &self.all_items_page());
 
         for namespace in self.model.namespaces.values() {
             self.write(&namespace.url, &self.namespace_page(namespace));
+            if !namespace.types.is_empty() {
+                self.write(
+                    &format!("{}/unitydoc-items.js", namespace_folder(&namespace.name)),
+                    &self.namespace_items(namespace),
+                );
+            }
         }
 
         self.model.types.par_iter().for_each(|type_entry| match self.type_page(type_entry) {
@@ -291,6 +302,7 @@ impl<'a> Site<'a> {
                 version: &self.model.version,
                 assets: self.assets,
                 footer_html: &FOOTER_HTML.replace("{root}", parts.root),
+                module_nav: parts.module_nav,
             },
             parts.sidebar,
             parts.main,
@@ -337,6 +349,7 @@ impl<'a> Site<'a> {
         .into_any();
 
         self.page(PageParts {
+            module_nav: None,
             title: &format!("{SITE_TITLE} {}", self.model.version),
             description: "Unity scripting API reference",
             root,
@@ -409,6 +422,7 @@ impl<'a> Site<'a> {
         }
 
         self.page(PageParts {
+            module_nav: None,
             title: &format!("{label} - {SITE_TITLE}"),
             description: "",
             root: &root,
@@ -499,6 +513,7 @@ impl<'a> Site<'a> {
         }
 
         self.page(PageParts {
+            module_nav: None,
             title: &format!("All items - {SITE_TITLE}"),
             description: "",
             root,
@@ -572,6 +587,11 @@ impl<'a> Site<'a> {
         }
 
         Some(self.page(PageParts {
+            module_nav: Some(ModuleNav {
+                items_src: "unitydoc-items.js".to_string(),
+                current: type_entry.url.rsplit('/').next().unwrap_or_default().to_string(),
+                namespace: namespace_label(&type_entry.namespace).to_string(),
+            }),
             title: &format!(
                 "{} in {} - {SITE_TITLE}",
                 type_entry.name,
@@ -779,8 +799,12 @@ impl<'a> Site<'a> {
 
         let mut declarations = Vec::new();
         let mut first_signature = None;
+        let mut obsolete = None;
         for block in blocks {
             for signature_block in signature_blocks_of(*block) {
+                if obsolete.is_none() {
+                    obsolete = obsolete_message(signature_block);
+                }
                 let html = signature_html(signature_block, scope.context);
                 if !html.is_empty() {
                     declarations.push(html);
@@ -832,6 +856,7 @@ impl<'a> Site<'a> {
                 .then(|| format!("Overload {} of {overload_count}", index + 1)),
             header_html,
             docs_html,
+            obsolete,
         })
     }
 
@@ -933,21 +958,24 @@ impl<'a> Site<'a> {
 
     // ---------- search index ----------
 
+    /// `search.index/root.js`: rustdoc's `main.js` defines `window.rr_` and loads this file
+    /// when search starts; it hands the index to `static/unitydoc-search.js`.
+    /// Format: `{ns:[…], t:[[kind, nsIndex, name, url, description]],
+    /// m:[[kind, typeIndex, name, anchor, description]]}`.
     fn search_index(&self) -> String {
         let mut index = SearchIndex::default();
 
         for namespace in self.model.namespaces.values() {
-            index.add(
-                0,
-                &namespace.name,
-                namespace.name.rsplit('.').next().unwrap_or(""),
-                &namespace.url,
-                "",
-            );
+            index.register_namespace(&namespace.name);
+        }
+        for namespace in self.model.namespaces.values() {
+            if !namespace.name.is_empty() {
+                index.add_type(0, &namespace.name, &namespace.name, &namespace.url, "");
+            }
         }
 
         for type_entry in &self.model.types {
-            index.add(
+            let type_index = index.add_type(
                 type_entry.kind.search_code(),
                 &type_entry.namespace,
                 &type_entry.name,
@@ -955,50 +983,115 @@ impl<'a> Site<'a> {
                 &type_entry.summary,
             );
 
+            let mut seen = HashSet::new();
             for member in &type_entry.members {
-                index.add(
-                    member.section.search_code(),
-                    &type_entry.namespace,
-                    &format!("{}.{}", type_entry.name, member.name),
-                    &format!("{}#{}", type_entry.url, member.anchor),
-                    &member.description,
-                );
+                let code = member.section.search_code();
+                if seen.insert((code, member.name.as_str())) {
+                    index.add_member(
+                        code,
+                        type_index,
+                        &member.name,
+                        &member.anchor,
+                        &member.description,
+                    );
+                }
             }
         }
 
         index.finish()
     }
+
+    /// `unitydoc-items.js` of a namespace: its types by kind, `[name, file]`, for the sidebar
+    /// of its type pages (see `static/unitydoc.js`).
+    fn namespace_items(&self, namespace: &NamespaceEntry) -> String {
+        let mut kinds = Vec::new();
+
+        for kind in TypeKind::ALL {
+            let mut types: Vec<&TypeEntry> = namespace
+                .types
+                .iter()
+                .map(|index| &self.model.types[*index])
+                .filter(|type_entry| type_entry.kind == kind)
+                .collect();
+            if types.is_empty() {
+                continue;
+            }
+            types.sort_by_key(|type_entry| type_entry.name.to_lowercase());
+
+            let entries: Vec<String> = types
+                .iter()
+                .map(|type_entry| {
+                    format!(
+                        "[{},{}]",
+                        json_string(&type_entry.name),
+                        json_string(type_entry.url.rsplit('/').next().unwrap_or_default())
+                    )
+                })
+                .collect();
+            kinds.push(format!("{}:[{}]", json_string(kind.slug()), entries.join(",")));
+        }
+
+        format!("window.UNITYDOC_ITEMS={{{}}};\n", kinds.join(","))
+    }
 }
 
-/// Compact search rows `[kind, namespaceIndex, name, url, description]`; namespaces stored once.
+/// The search index being built: namespaces stored once, types and members as compact rows.
 #[derive(Default)]
 struct SearchIndex {
     namespaces: Vec<String>,
     namespace_indexes: HashMap<String, usize>,
-    rows: String,
+    type_rows: Vec<String>,
+    member_rows: Vec<String>,
 }
 
 impl SearchIndex {
-    fn add(&mut self, kind: u8, namespace: &str, name: &str, url: &str, description: &str) {
-        let namespace_index = if let Some(index) = self.namespace_indexes.get(namespace) {
-            *index
-        } else {
-            self.namespaces.push(namespace.to_string());
-            let index = self.namespaces.len() - 1;
-            self.namespace_indexes.insert(namespace.to_string(), index);
-            index
-        };
-
-        if !self.rows.is_empty() {
-            self.rows.push(',');
+    /// The index of a namespace name, adding it on first use.
+    fn register_namespace(&mut self, namespace: &str) -> usize {
+        if let Some(index) = self.namespace_indexes.get(namespace) {
+            return *index;
         }
-        let _ = write!(
-            self.rows,
+
+        self.namespaces.push(namespace.to_string());
+        let index = self.namespaces.len() - 1;
+        self.namespace_indexes.insert(namespace.to_string(), index);
+
+        index
+    }
+
+    /// Add a type (or a namespace, with kind 0) and return its row index.
+    fn add_type(
+        &mut self,
+        kind: u8,
+        namespace: &str,
+        name: &str,
+        url: &str,
+        description: &str,
+    ) -> usize {
+        let namespace_index = self.register_namespace(namespace);
+        self.type_rows.push(format!(
             "[{kind},{namespace_index},{},{},{}]",
             json_string(name),
             json_string(url),
             json_string(&first_sentence(description))
-        );
+        ));
+
+        self.type_rows.len() - 1
+    }
+
+    fn add_member(
+        &mut self,
+        kind: u8,
+        type_index: usize,
+        name: &str,
+        anchor: &str,
+        description: &str,
+    ) {
+        self.member_rows.push(format!(
+            "[{kind},{type_index},{},{},{}]",
+            json_string(name),
+            json_string(anchor),
+            json_string(&first_sentence(description))
+        ));
     }
 
     fn finish(self) -> String {
@@ -1006,13 +1099,13 @@ impl SearchIndex {
             self.namespaces.iter().map(|namespace| json_string(namespace)).collect();
 
         format!(
-            "window.UNITYDOC_INDEX={{\"ns\":[{}],\"rows\":[{}]}};",
+            "(window.rr_ || function (data) {{ window.searchIndex = data; }})({{\"ns\":[{}],\"t\":[{}],\"m\":[{}]}});\n",
             namespaces.join(","),
-            self.rows
+            self.type_rows.join(","),
+            self.member_rows.join(",")
         )
     }
 }
-
 /// First sentence of plain text, capped for tables and search.
 pub fn first_sentence(text: &str) -> String {
     const MAX_CHARACTERS: usize = 200;

@@ -47,12 +47,28 @@ fn builds_the_fixture_site_in_strict_mode() {
     assert!(widget.contains("<meta name=\"viewport\" content=\"width=device-width"));
     assert!(widget.contains("Skip to main content"));
 
+    // An obsolete overload shows Unity's notice, not as part of the declaration.
+    assert!(widget.contains("Obsolete: Use the other overload instead."));
+    assert!(!widget.contains("Obsolete Use the other overload"));
+
     // The image is copied once, under a content-hash name, and the page points at it.
     let images: Vec<_> = std::fs::read_dir(out.join("img")).unwrap().flatten().collect();
     assert_eq!(images.len(), 1);
     assert!(widget.contains("src=\"../img/"));
 
-    // Search index and rustdoc's own search hook.
-    assert!(read(&out.join("search-index.js")).contains("Widget.Spin"));
+    // The search index goes through rustdoc's own loader hook, with types and members apart.
+    let index = read(&out.join("search.index/root.js"));
+    assert!(index.starts_with("(window.rr_ ||"));
+    assert!(index.contains("\"Widget\"") && index.contains("\"Spin\""));
     assert!(out.join("static.files/unitydoc-search.js").is_file());
+
+    // The namespace list in the sidebar of type pages is one shared file per namespace.
+    assert!(out.join("static.files/unitydoc.js").is_file());
+    assert!(
+        read(&out.join("UnityEngine/unitydoc-items.js"))
+            .contains("[\"Widget\",\"class.Widget.html\"]")
+    );
+    assert!(widget.contains("id=\"rustdoc-modnav\""));
+    assert!(widget.contains("data-current=\"class.Widget.html\""));
+    assert!(widget.contains("id=\"copy-path\""));
 }

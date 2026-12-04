@@ -85,3 +85,23 @@
 .docblock .example-wrap pre[data-generated] {
   border-left: 3px solid var(--border-color);
 }
+
+/* Wide tables scroll instead of overflowing; code in cells never breaks mid-word. */
+.docblock table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
+.docblock table code {
+  white-space: nowrap;
+}
+.docblock td > p:only-child,
+.docblock th > p:only-child {
+  margin: 0;
+}
+
+/* Search results: long dotted paths wrap at the <wbr> points, not in the middle of a word. */
+.search-results .result-name .path {
+  word-break: normal;
+  overflow-wrap: anywhere;
+}

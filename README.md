@@ -11,7 +11,9 @@ unitydoc reads Unity's offline documentation (the `ScriptReference` folder of th
 - **Overloads as separate entries**: each overload has its own declaration, parameters, description and example. Long declarations break one parameter per line.
 - **An example for every overload it can**: Unity's own when it has one. Otherwise an official example from elsewhere in the same type that calls exactly that overload, or a sibling's example with the arguments adapted, or one generated from the declaration. Anything not written by Unity as it stands is labeled on the page.
 - **Images**: the images the pages use are copied once, by content, and shown inline.
-- **Search**: rustdoc's own search UI (Search button, `S` or `/`) over every namespace, type and member.
+- **Search**: rustdoc's own search UI (Search button, `S` or `/`) over every namespace, type and member, with dotted paths (`transform.translate`) and kind filters (`method:`, `class:`).
+- **Namespace sidebar**: type pages list the other types of their namespace, loaded from one shared file per namespace.
+- **Obsolete notices**: Unity's obsolete message is shown under the declaration, not inside the code.
 - **One Unity version at a time**: whatever version the docs it reads are (for example `6000.6`).
 
 ## Configuration

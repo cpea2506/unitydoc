@@ -12,6 +12,7 @@ pub struct Assets {
     pub directory: PathBuf,
     pub normalize_css: String,
     pub rustdoc_css: String,
+    pub noscript_css: String,
     pub storage_js: String,
     pub main_js: String,
     pub settings_js: String,
@@ -45,6 +46,7 @@ impl Assets {
         Ok(Assets {
             normalize_css: find(&directory, "normalize-", ".css")?,
             rustdoc_css: find(&directory, "rustdoc-", ".css")?,
+            noscript_css: find(&directory, "noscript-", ".css")?,
             storage_js: find(&directory, "storage-", ".js")?,
             main_js: find(&directory, "main-", ".js")?,
             settings_js: find(&directory, "settings-", ".js")?,
