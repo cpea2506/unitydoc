@@ -10,6 +10,6 @@ description = "Generates a rustdoc-style static site from the offline Unity Scri
 [dependencies]
 anyhow = "1"
 serde_json = "1"
-scraper = "0.23"
+scraper = "0.29"
 rayon = "1"
 leptos = { version = "0.8", features = ["ssr"] }
