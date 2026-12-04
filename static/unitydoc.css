@@ -1,0 +1,87 @@
+/* unitydoc additions on top of rustdoc's stylesheet. Colors come only from rustdoc's
+   theme variables, so every page follows the theme chosen in Settings. */
+
+/* Search results (rustdoc's own search UI; unitydoc-search.js fills the results). */
+.search-results .typename {
+  opacity: 0.75;
+  font-size: 0.85em;
+}
+.search-results .path {
+  opacity: 0.75;
+}
+.search-failed {
+  padding: 8px 0;
+}
+
+.docblock img {
+  max-width: 100%;
+  height: auto;
+}
+/* Many Unity diagrams are white or transparent; keep them legible on dark themes. */
+:root[data-theme="dark"] .docblock img,
+:root[data-theme="ayu"] .docblock img {
+  background: #fff;
+  padding: 4px;
+  border-radius: 4px;
+}
+.missing-img {
+  font-style: italic;
+  opacity: 0.7;
+}
+
+.docblock h5 {
+  margin: 1em 0 0.3em;
+}
+.docblock table {
+  border-collapse: collapse;
+}
+.docblock td,
+.docblock th {
+  border: 1px solid var(--border-color);
+  padding: 4px 8px;
+  vertical-align: top;
+}
+.unity-meta {
+  margin: 0.3em 0 0.8em;
+}
+.all-items {
+  columns: 3 280px;
+  list-style: none;
+  padding-left: 0;
+}
+
+.unitydoc-footer {
+  margin-top: 3em;
+  padding-top: 1em;
+  border-top: 1px solid var(--border-color);
+  font-size: 0.85em;
+  opacity: 0.8;
+}
+
+/* Overloads: each overload is its own entry, a direct child of .impl-items so rustdoc's
+   indent and arrow position apply unchanged. Only a divider and a label are added. */
+.impl-items > details.overload-next {
+  margin-top: 18px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border-color);
+}
+.overload-label {
+  float: right;
+  margin-right: 1em;
+  font-size: 0.8em;
+  opacity: 0.65;
+} /* The divider's padding moves the text down, so move the arrow down by the same 12px. */
+.impl-items > details.overload-next > summary::before {
+  top: 16px;
+}
+
+/* Generated examples are ours, not Unity's: labeled under the code, like csdoc. */
+.unitydoc-generated-note {
+  font-family: "Fira Sans", Arial, NanumBarunGothic, sans-serif;
+  font-size: 0.8125rem;
+  opacity: 0.7;
+  margin: 4px 0 16px;
+}
+.docblock .example-wrap pre[data-generated] {
+  border-left: 3px solid var(--border-color);
+}
