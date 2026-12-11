@@ -10,6 +10,6 @@ base64 = "0.22"
 # binaryen (wasm-opt) compiled from source as a normal dependency, so nothing has to be installed.
 wasm-opt = "0.133"
 # Checks that the optimized file is plain, standard WebAssembly that browsers can load.
-wasmparser = "0.245"
+wasmparser = "0.264"
 # Same version as `wasm-bindgen` in web/Cargo.toml.
 wasm-bindgen-cli-support = "=0.2.130"
